@@ -169,10 +169,12 @@ select{height:40px;max-width:240px;padding:0 14px;border-radius:999px;border:1px
 .now{position:fixed;inset:0;z-index:60;display:flex;flex-direction:column;align-items:center;overflow-y:auto;background:var(--body);padding:calc(8px + env(safe-area-inset-top)) 20px calc(18px + env(safe-area-inset-bottom))}
 .now>*{width:100%;max-width:460px;flex:none}
 .now-top{display:flex;align-items:center;justify-content:space-between;color:var(--haze);font-size:13.5px;font-weight:600}
-.now .now-art{flex:1 1 auto;min-height:130px;display:grid;place-items:center;padding:14px 0}
+.now .now-art{flex:1 1 auto;min-height:150px;display:grid;place-items:center;padding:14px 0;container-type:size}
 .now-art .art{width:min(100%,46vh);height:auto;aspect-ratio:1;border-radius:10px}
 .now-art .art.round{width:min(72%,38vh);border-radius:50%}
 .now-art .art .ic{width:26%;height:26%}
+.now-art .art,.now-art .sc-slot{width:min(100cqw,100cqh,46vh);height:min(100cqw,100cqh,46vh)}
+.now-art .art.round{width:min(72cqw,100cqh,38vh);height:min(72cqw,100cqh,38vh)}
 .now-meta{display:flex;align-items:center;gap:8px}
 .now-meta .tx{flex:1}
 .now-meta h2{font-size:22px;font-stretch:112%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -210,6 +212,13 @@ select{height:40px;max-width:240px;padding:0 14px;border-radius:999px;border:1px
 .toast{position:fixed;z-index:90;left:50%;bottom:calc(var(--bar-h) + var(--tabs-h) + 16px + env(safe-area-inset-bottom));transform:translateX(-50%);width:max-content;max-width:min(92vw,420px);padding:10px 16px;border-radius:999px;background:var(--ivory);color:var(--body);font-weight:600;text-align:center;opacity:0;pointer-events:none;transition:opacity .18s}
 .toast.on{opacity:1}
 .now-open .toast{bottom:auto;top:calc(54px + env(safe-area-inset-top))}
+.now-top a{text-decoration:underline;text-underline-offset:3px}
+#scPark{position:fixed;left:-10000px;top:0;width:320px;height:200px;overflow:hidden;pointer-events:none}
+#scPark iframe{width:320px;height:200px;border:0}
+#scDock{position:fixed;z-index:65;left:-10000px;top:0;width:320px;height:320px;border-radius:10px;overflow:hidden;background:var(--lift)}
+#scDock iframe{display:block;width:100%;height:100%;border:0}
+.sc-slot{width:min(100%,46vh);aspect-ratio:1;border-radius:10px;background:var(--lift)}
+.hint{margin:0 0 12px;color:var(--lamp);font-weight:600;font-size:14px;text-align:center}
 
 @media(hover:hover){
   .scroller{scrollbar-width:thin;scrollbar-color:var(--rule) transparent}
@@ -315,6 +324,7 @@ select{height:40px;max-width:240px;padding:0 14px;border-radius:999px;border:1px
     <button class="ib" id="nowMore" data-ic="more" aria-label="Więcej opcji"></button>
   </header>
   <div class="now-art" id="nowArt"></div>
+  <p class="hint" id="scHint" hidden>Stuknij ▶ na okładce. SoundCloud wymaga jednego stuknięcia, żeby ruszyć.</p>
   <div class="now-meta">
     <div class="tx"><h2 id="nowTitle"></h2><button class="linkish" id="nowArtist"></button></div>
     <button class="ib" id="nowLike" data-ic="heart" aria-label="Ulubione" aria-pressed="false"></button>
@@ -336,6 +346,8 @@ select{height:40px;max-width:240px;padding:0 14px;border-radius:999px;border:1px
   </div>
 </section>
 
+<div id="scPark" aria-hidden="true"></div>
+<div id="scDock"></div>
 <div class="scrim" id="scrim" hidden></div>
 <section class="sheet" id="sheet" hidden role="dialog" aria-modal="true" tabindex="-1"></section>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
@@ -432,7 +444,7 @@ const newId = () => 'l' + Date.now().toString(36) + Math.floor(Math.random() * 1
 
 function clean(t) {
   if (!t || typeof t !== 'object') return null;
-  const src = t.src === 'rd' ? 'rd' : t.src === 'au' ? 'au' : null;
+  const src = t.src === 'rd' ? 'rd' : t.src === 'au' ? 'au' : t.src === 'sc' ? 'sc' : null;
   if (!src || typeof t.id !== 'string' || !t.id) return null;
   const o = {
     key: src + ':' + t.id, src, id: t.id,
@@ -443,6 +455,14 @@ function clean(t) {
   };
   if (src === 'au' && isId(t.artistId)) o.artistId = t.artistId;
   if (src === 'rd') { o.live = true; o.url = https(t.url); if (!o.url) return null; }
+  if (src === 'sc') {
+    o.url = scUrl(t.url);
+    o.set = scUrl(t.set);
+    o.n = Number.isInteger(t.n) && t.n >= 0 ? t.n : 0;
+    o.artistUrl = scUrl(t.artistUrl);
+    if (t.stub) o.stub = true;
+    if (!o.url && !o.set) return null;
+  }
   return o;
 }
 
@@ -450,6 +470,7 @@ const S = {
   favs: store.get('favs', []),
   lists: store.get('lists', []),
   saved: store.get('saved', []),
+  sets: store.get('sets', null),
   recent: store.get('recent', []),
   auKey: store.get('auKey', ''),
   vol: store.get('vol', 1),
@@ -466,6 +487,13 @@ if (!Array.isArray(S.favs)) S.favs = [];
 if (!Array.isArray(S.lists)) S.lists = [];
 if (!Array.isArray(S.saved)) S.saved = [];
 if (!Array.isArray(S.recent)) S.recent = [];
+if (!Array.isArray(S.sets)) S.sets = [{ url: 'https://soundcloud.com/vkie-music', title: 'vkie', kind: 'Profil', art: '', tracks: [] }];
+S.favs = S.favs.map(clean).filter(Boolean);
+S.recent = S.recent.map(clean).filter(Boolean);
+S.lists = S.lists.filter(l => l && typeof l.id === 'string' && typeof l.name === 'string');
+for (const l of S.lists) l.tracks = (Array.isArray(l.tracks) ? l.tracks : []).map(clean).filter(Boolean);
+S.sets = S.sets.filter(e => e && scUrl(e.url));
+for (const e of S.sets) e.tracks = (Array.isArray(e.tracks) ? e.tracks : []).map(clean).filter(Boolean);
 {
   const sess = store.get('session', null);
   if (sess && Array.isArray(sess.queue)) {
@@ -602,7 +630,12 @@ const dials = $$('.dial');
 const seeks = [$('#seekBar'), $('#seekNow')];
 let errStreak = 0, seeking = false, sheetRepaint = null, sessTimer = 0;
 
-const dur = () => (Number.isFinite(audio.duration) && audio.duration > 0) ? audio.duration : ((S.cur && S.cur.dur) || 0);
+const isSC = () => !!(S.cur && S.cur.src === 'sc');
+const posSec = () => isSC() ? sc.pos / 1000 : (audio.currentTime || 0);
+const dur = () => isSC()
+  ? (sc.dur || S.cur.dur * 1000) / 1000
+  : ((Number.isFinite(audio.duration) && audio.duration > 0) ? audio.duration : ((S.cur && S.cur.dur) || 0));
+const artistHash = t => t.src === 'au' && t.artistId ? '#artysta/' + t.artistId : t.src === 'sc' && t.artistUrl ? '#sc/' + encodeURIComponent(t.artistUrl) : '';
 const isFav = k => S.favs.some(t => t.key === k);
 
 function saveSession() {
@@ -622,13 +655,24 @@ function addRecent(t) {
 function srcOf(t) {
   return t.src === 'au' ? auUrl('/tracks/' + encodeURIComponent(t.id) + '/stream') : t.url;
 }
+function dropAudio() {
+  audio.pause();
+  audio.removeAttribute('src');
+  audio.load();
+}
 function start(t) {
   S.cur = t;
-  audio.src = srcOf(t);
-  const p = audio.play();
-  if (p && p.catch) p.catch(e => { if (e && e.name === 'NotAllowedError') { S.loading = false; setPlaying(false); } });
   S.loading = true;
   S.playing = true;
+  if (t.src === 'sc') {
+    dropAudio();
+    scStart(t);
+  } else {
+    scQuiet();
+    audio.src = srcOf(t);
+    const p = audio.play();
+    if (p && p.catch) p.catch(e => { if (e && e.name === 'NotAllowedError') { S.loading = false; setPlaying(false); } });
+  }
   addRecent(t);
   saveSession();
   paintTrack();
@@ -643,17 +687,21 @@ function playList(list, i) {
   start(S.queue[S.idx]);
 }
 function stopLive() {
-  audio.pause();
-  audio.removeAttribute('src');
-  audio.load();
+  dropAudio();
   S.loading = false;
   setPlaying(false);
 }
 function pause() {
-  if (S.cur && S.cur.live) stopLive(); else audio.pause();
+  if (isSC()) {
+    if (sc.w) { try { sc.w.pause(); } catch {} }
+    S.loading = false;
+    setPlaying(false);
+  } else if (S.cur && S.cur.live) stopLive();
+  else audio.pause();
 }
 function toggle() {
   if (!S.cur) return;
+  if (isSC()) { scToggle(); return; }
   if (!audio.getAttribute('src')) { start(S.cur); return; }
   if (audio.paused || audio.ended) {
     S.playing = true;
@@ -662,30 +710,48 @@ function toggle() {
     if (p && p.catch) p.catch(() => setPlaying(false));
   } else pause();
 }
-function next(auto, afterError) {
+function pickNext(auto) {
   const n = S.queue.length;
-  if (!n) return;
-  if (auto && !afterError && S.repeat === 'one') { audio.currentTime = 0; audio.play().catch(() => {}); return; }
-  let i;
+  if (!n) return -1;
   if (S.shuffle && n > 1) {
     if (!S.bag || !S.bag.length) {
-      if (S.bag && auto && S.repeat === 'off') { S.bag = null; setPlaying(false); return; }
+      if (S.bag && auto && S.repeat === 'off') { S.bag = null; return -1; }
       S.bag = shuffleArr([...Array(n).keys()].filter(x => x !== S.idx));
     }
-    i = S.bag.pop();
-  } else {
-    i = S.idx + 1;
-    if (i >= n) {
-      if (auto && S.repeat !== 'all') { setPlaying(false); return; }
-      i = 0;
-    }
+    return S.bag.pop();
+  }
+  let i = S.idx + 1;
+  if (i >= n) {
+    if (auto && S.repeat !== 'all') return -1;
+    i = 0;
+  }
+  return i;
+}
+function next(auto, afterError) {
+  if (!S.queue.length || !S.cur) return;
+  if (auto && !afterError && S.repeat === 'one') {
+    if (isSC()) start(S.cur);
+    else { audio.currentTime = 0; audio.play().catch(() => {}); }
+    return;
+  }
+  const i = pickNext(auto);
+  if (i < 0) {
+    if (isSC()) scHold();
+    setPlaying(false);
+    return;
   }
   S.idx = i;
   start(S.queue[i]);
 }
+function seekTo(sec) {
+  if (!S.cur || S.cur.live) return;
+  if (isSC()) {
+    if (sc.w && sc.ready) { sc.w.seekTo(Math.round(sec * 1000)); sc.pos = sec * 1000; }
+  } else if (audio.getAttribute('src')) audio.currentTime = sec;
+}
 function prev() {
   if (!S.cur) return;
-  if (!S.cur.live && audio.currentTime > 4) { audio.currentTime = 0; return; }
+  if (!S.cur.live && posSec() > 4) { seekTo(0); paintTime(); return; }
   const n = S.queue.length;
   if (!n) return;
   S.idx = (S.idx - 1 + n) % n;
@@ -710,18 +776,19 @@ function setPlaying(v) {
   paintState();
 }
 
-audio.addEventListener('playing', () => { errStreak = 0; S.loading = false; setPlaying(true); });
-audio.addEventListener('pause', () => { if (!audio.paused || audio.ended) return; S.loading = false; setPlaying(false); });
-audio.addEventListener('waiting', () => { S.loading = true; paintState(); });
-audio.addEventListener('canplay', () => { S.loading = false; paintState(); });
-audio.addEventListener('timeupdate', paintTime);
-audio.addEventListener('durationchange', paintTime);
+audio.addEventListener('playing', () => { if (isSC()) return; errStreak = 0; S.loading = false; setPlaying(true); });
+audio.addEventListener('pause', () => { if (isSC() || !audio.paused || audio.ended) return; S.loading = false; setPlaying(false); });
+audio.addEventListener('waiting', () => { if (isSC()) return; S.loading = true; paintState(); });
+audio.addEventListener('canplay', () => { if (isSC()) return; S.loading = false; paintState(); });
+audio.addEventListener('timeupdate', () => { if (!isSC()) paintTime(); });
+audio.addEventListener('durationchange', () => { if (!isSC()) paintTime(); });
 audio.addEventListener('ended', () => {
+  if (isSC()) return;
   if (S.sleepAfter) { S.sleepAfter = false; setPlaying(false); toast('Wyłącznik czasowy zatrzymał muzykę'); return; }
   next(true);
 });
 audio.addEventListener('error', () => {
-  if (!S.cur || !audio.getAttribute('src')) return;
+  if (isSC() || !S.cur || !audio.getAttribute('src')) return;
   errStreak++;
   S.loading = false;
   const more = errStreak < 3 && S.queue.length > 1;
@@ -741,13 +808,13 @@ function paintTime() {
   if (S.sleepAt && Date.now() >= S.sleepAt) { S.sleepAt = 0; pause(); toast('Wyłącznik czasowy zatrzymał muzykę'); }
   if (seeking) return;
   const live = S.cur && S.cur.live;
-  const d = dur(), c = audio.currentTime || 0;
+  const d = dur(), c = posSec();
   const p = live ? 1 : (d ? Math.min(1, c / d) : 0);
   const pct = (p * 100).toFixed(2) + '%';
   for (const el of dials) el.style.setProperty('--p', pct);
   for (const r of seeks) r.value = String(Math.round(p * 1000));
   setTimes(c, d);
-  if ('mediaSession' in navigator && navigator.mediaSession.setPositionState && !live && d && c <= d) {
+  if (!isSC() && 'mediaSession' in navigator && navigator.mediaSession.setPositionState && !live && d && c <= d) {
     try { navigator.mediaSession.setPositionState({ duration: d, position: c, playbackRate: 1 }); } catch {}
   }
 }
@@ -799,14 +866,18 @@ function paintTrack() {
     $('#nowTitle').textContent = t.title;
     const a = $('#nowArtist');
     a.textContent = t.artist;
-    a.disabled = !(t.src === 'au' && t.artistId);
-    $('#nowSrc').textContent = t.live ? 'Radio na żywo' : 'Gra z Audius';
-    $('#nowArt').replaceChildren(artNode(t, true));
+    a.disabled = !artistHash(t);
+    $('#nowSrc').replaceChildren(t.src === 'sc' && t.url
+      ? h('a', { href: t.url, target: '_blank', rel: 'noopener', text: 'Gra z SoundCloud' })
+      : document.createTextNode(t.live ? 'Radio na żywo' : t.src === 'sc' ? 'Gra z SoundCloud' : 'Gra z Audius'));
+    $('#nowArt').replaceChildren(t.src === 'sc' ? h('div', { class: 'sc-slot', id: 'scSlot' }) : artNode(t, true));
     $('#nowAdd').hidden = !!t.live;
     const lk = $('#nowLike');
     lk.dataset.like = t.key;
     lk.setAttribute('aria-pressed', String(isFav(t.key)));
   }
+  if (!t || t.src !== 'sc') $('#scHint').hidden = true;
+  syncDock();
   for (const d of dials) d.classList.toggle('live', !!(t && t.live));
   for (const r of $$('.row.is-cur', view)) r.classList.remove('is-cur');
   if (t) for (const r of $$('.row[data-key]', view)) if (r.dataset.key === t.key) r.classList.add('is-cur');
@@ -814,7 +885,7 @@ function paintTrack() {
   if ('mediaSession' in navigator && t && window.MediaMetadata) {
     try {
       navigator.mediaSession.metadata = new MediaMetadata({
-        title: t.title, artist: t.artist, album: t.live ? 'Radio' : 'Audius',
+        title: t.title, artist: t.artist, album: t.live ? 'Radio' : t.src === 'sc' ? 'SoundCloud' : 'Audius',
         artwork: t.art ? [{ src: t.art, sizes: '480x480' }] : []
       });
     } catch {}
@@ -912,7 +983,7 @@ function trackMenu(t, opt) {
     ['next', 'Odtwórz jako następny', () => playNext(t)],
     ['queue', 'Dodaj do kolejki', () => enqueue(t)],
     ['plus', 'Dodaj do playlisty', () => pickList(t), true],
-    t.src === 'au' && t.artistId ? ['user', 'Pokaż wykonawcę', () => go('#artysta/' + t.artistId)] : null,
+    artistHash(t) ? ['user', 'Pokaż wykonawcę', () => go(artistHash(t))] : null,
     opt && opt.listId ? ['trash', 'Usuń z tej playlisty', () => {
       const l = S.lists.find(x => x.id === opt.listId);
       if (!l) return;
@@ -964,7 +1035,7 @@ function settingsSheet() {
   const key = h('input', { id: 'auKey', type: 'text', value: S.auKey, autocomplete: 'off', spellcheck: 'false', placeholder: 'Na co dzień niepotrzebny' });
   const ta = h('textarea', { id: 'libText', rows: '4', spellcheck: 'false', placeholder: 'Wklej tutaj skopiowaną bibliotekę' });
   const exportLib = () => {
-    const text = JSON.stringify({ eter: 1, favs: S.favs, lists: S.lists, saved: S.saved });
+    const text = JSON.stringify({ eter: 1, favs: S.favs, lists: S.lists, saved: S.saved, sets: S.sets });
     const fallback = () => { ta.value = text; ta.focus(); ta.select(); toast('Skopiuj zaznaczony tekst z pola poniżej'); };
     if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(() => toast('Biblioteka skopiowana'), fallback);
     else fallback();
@@ -985,8 +1056,14 @@ function settingsSheet() {
       if (!p || !isId(p.id) || S.saved.some(x => x.id === p.id)) continue;
       S.saved.push({ id: p.id, name: String(p.name || 'Bez nazwy').slice(0, 200), by: String(p.by || '').slice(0, 200), art: https(p.art), count: Number(p.count) || 0, album: !!p.album });
     }
+    for (const e of Array.isArray(d.sets) ? d.sets : []) {
+      const url = e && scUrl(e.url);
+      if (!url || S.sets.some(x => x.url === url)) continue;
+      S.sets.push({ url, title: String(e.title || 'SoundCloud').slice(0, 200), kind: scKind(url), art: https(e.art), tracks: (Array.isArray(e.tracks) ? e.tracks : []).map(clean).filter(Boolean) });
+    }
     store.set('favs', S.favs);
     store.set('saved', S.saved);
+    store.set('sets', S.sets);
     saveLists();
     closeSheet();
     route();
@@ -1008,14 +1085,14 @@ function settingsSheet() {
       toast(S.auKey ? 'Klucz zapisany' : 'Klucz usunięty');
     } }),
     h('h3', { text: 'Dane' }),
-    h('button', { class: 'ghost sm', text: 'Wyczyść bibliotekę', onclick: () => confirmSheet('Wyczyścić bibliotekę?', 'Znikną ulubione, playlisty, zapisane albumy i historia. Tego nie da się cofnąć.', 'Wyczyść bibliotekę', () => {
-      S.favs = []; S.lists = []; S.saved = []; S.recent = [];
-      store.set('favs', []); store.set('saved', []); store.set('recent', []);
+    h('button', { class: 'ghost sm', text: 'Wyczyść bibliotekę', onclick: () => confirmSheet('Wyczyścić bibliotekę?', 'Znikną ulubione, playlisty, zapisane albumy, profile z SoundCloud i historia. Tego nie da się cofnąć.', 'Wyczyść bibliotekę', () => {
+      S.favs = []; S.lists = []; S.saved = []; S.recent = []; S.sets = [];
+      store.set('favs', []); store.set('saved', []); store.set('recent', []); store.set('sets', []);
       saveLists();
       route();
       toast('Biblioteka wyczyszczona');
     }) }),
-    h('p', { class: 'note', text: 'Muzyka pochodzi z Audius, a stacje z katalogu Radio Browser.' })));
+    h('p', { class: 'note', text: 'Muzyka pochodzi z Audius i SoundCloud, a stacje z katalogu Radio Browser. Eter 1.1' })));
 }
 
 function likeBtn(t) {
@@ -1096,6 +1173,9 @@ function viewStart() {
   setView(
     h('h1', { text: 'Co dziś gra' }),
     recent.length ? sect('Ostatnio grane', scroller(recent.map((t, i) => trackCard(t, recent, i)))) : null,
+    sect('SoundCloud',
+      S.sets.length ? scroller(S.sets.map(scCard)) : h('p', { class: 'empty', text: 'Wklej w wyszukiwarce link do profilu albo playlisty z SoundCloud, a pojawi się tutaj.' }),
+      h('button', { class: 'ghost sm', onclick: () => { S.kind = 'soundcloud'; go('#szukaj'); qEl.focus(); } }, icon('plus'), 'Dodaj z linku')),
     sect('Hity tygodnia', top, playAll),
     sect('Playlisty na czasie', lists),
     sect('Albumy na czasie', albums),
@@ -1116,19 +1196,42 @@ function viewStart() {
 }
 
 function viewSearch() {
-  const kinds = [['utwory', 'Utwory'], ['wykonawcy', 'Wykonawcy'], ['playlisty', 'Playlisty'], ['radio', 'Radio']];
+  const pasted = S.q && scUrl(S.q);
+  if (pasted) {
+    S.q = '';
+    qEl.value = '';
+    history.replaceState(null, '', '#sc/' + encodeURIComponent(pasted));
+    route();
+    return;
+  }
+  const kinds = [['utwory', 'Utwory'], ['wykonawcy', 'Wykonawcy'], ['playlisty', 'Playlisty'], ['soundcloud', 'SoundCloud'], ['radio', 'Radio']];
   const band = h('div', { class: 'band', role: 'group', 'aria-label': 'Czego szukasz' },
     kinds.map(([k, label]) => h('button', { type: 'button', 'aria-pressed': String(S.kind === k), text: label, onclick: () => { S.kind = k; viewSearch(); } })));
   const out = h('div', { class: 'results' });
   if (!S.q) {
     setView(h('h1', { text: 'Szukaj' }),
-      h('p', { class: 'empty', text: 'Wpisz tytuł, wykonawcę albo nazwę stacji w polu na górze. Możesz też wejść w gatunek.' }),
+      h('p', { class: 'empty', text: 'Wpisz tytuł, wykonawcę albo nazwę stacji w polu na górze. Możesz też wkleić link z SoundCloud albo wejść w gatunek.' }),
       sect('Gatunki', h('div', { class: 'chips wrap' }, GENRES.map(g => h('a', { class: 'chip', href: '#gatunek/' + encodeURIComponent(g), text: g })))));
     return;
   }
   const q = S.q;
-  setView(h('h1', { text: 'Wyniki dla „' + q + '”' }), band, out);
-  if (S.kind === 'utwory') fill(out, () => auTracks('/tracks/search', { query: q, limit: 40 }), l => rows(l), 'Brak utworów dla tego hasła. Spróbuj krócej albo innej pisowni.');
+  const mine = S.sets.filter(x => String(x.title || '').toLowerCase().includes(q.toLowerCase()));
+  setView(h('h1', { text: 'Wyniki dla „' + q + '”' }), band,
+    mine.length ? sect('Z twojego SoundCloud', scroller(mine.map(scCard))) : null,
+    out);
+  if (S.kind === 'soundcloud') {
+    const handle = /^[A-Za-z0-9_-]{2,40}$/.test(q) ? q.toLowerCase() : '';
+    out.replaceChildren(...[
+      handle ? h('div', { class: 'rows' }, h('div', { class: 'row' },
+        h('a', { class: 'row-main', href: '#sc/' + encodeURIComponent('https://soundcloud.com/' + handle) },
+          artNode({ glyph: 'user', round: true }),
+          h('span', { class: 'tx' }, h('b', { text: 'soundcloud.com/' + handle }), h('span', { text: 'Otwórz profil o dokładnie takim adresie' }))))) : null,
+      h('div', { class: 'err' },
+        h('p', { text: 'SoundCloud nie daje aplikacjom wyszukiwarki. Znajdź profil, playlistę albo utwór w SoundCloud, skopiuj link i wklej go w polu na górze.' }),
+        h('a', { class: 'ghost sm', href: 'https://soundcloud.com/search?q=' + encodeURIComponent(q), target: '_blank', rel: 'noopener', text: 'Szukaj „' + q + '” w SoundCloud' }))
+    ].filter(Boolean));
+  }
+  else if (S.kind === 'utwory') fill(out, () => auTracks('/tracks/search', { query: q, limit: 40 }), l => rows(l), 'Brak utworów dla tego hasła. Spróbuj krócej albo innej pisowni.');
   else if (S.kind === 'wykonawcy') fill(out, () => auMany('/users/search', { query: q, limit: 30 }, auUser), l => h('div', { class: 'grid' }, l.map(userCard)), 'Nie ma wykonawcy o takiej nazwie.');
   else if (S.kind === 'playlisty') fill(out, () => auMany('/playlists/search', { query: q, limit: 30 }, auList), l => h('div', { class: 'grid' }, l.map(listCard)), 'Nie ma playlisty o takiej nazwie.');
   else fill(out, () => rdSearch({ name: q, limit: 60 }), l => rows(l), 'Nie ma stacji o takiej nazwie.');
@@ -1180,6 +1283,7 @@ function viewLibrary() {
     sect('Ulubione utwory',
       favs.length ? rows(favs) : h('p', { class: 'empty', text: 'Stuknij serce przy utworze, a pojawi się tutaj.' }),
       favs.length ? h('button', { class: 'ghost sm', text: 'Odtwórz ulubione', onclick: () => playList(favs, 0) }) : null),
+    S.sets.length ? sect('Z SoundCloud', h('div', { class: 'grid' }, S.sets.map(scCard))) : null,
     S.saved.length ? sect('Zapisane albumy i playlisty', h('div', { class: 'grid' }, S.saved.map(listCard))) : null);
 }
 
@@ -1252,6 +1356,406 @@ function viewArtist(id) {
     albums.length ? sect('Albumy', scroller(albums.map(listCard))) : null));
 }
 
+const SC_OPTS = { visual: true, show_teaser: false, hide_related: true, show_comments: false, show_reposts: false, buying: false, sharing: false, download: false, show_playcount: false, single_active: false, color: '#ff5a3c' };
+const IOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && /Mac/.test(navigator.platform || ''));
+const sc = { api: null, w: null, set: '', ready: false, pending: null, pos: 0, dur: 0, hold: false, expect: null, fixed: false, unlocked: false, timer: 0, snip: false };
+
+function scUrl(s) {
+  s = String(s || '').trim();
+  if (!s || /\s/.test(s)) return '';
+  if (!/^https?:\/\//i.test(s)) {
+    if (/^(m\.|www\.|on\.)?soundcloud\.com\//i.test(s)) s = 'https://' + s; else return '';
+  }
+  try {
+    const u = new URL(s);
+    const host = u.hostname.toLowerCase().replace(/^(www|m)\./, '');
+    const path = u.pathname.replace(/\/+$/, '');
+    if (host === 'soundcloud.com') {
+      if (!path || /^\/(search|discover|feed|you|upload|settings|stream|charts|messages|notifications|pages|terms-of-use)(\/|$)/.test(path)) return '';
+      return 'https://soundcloud.com' + path;
+    }
+    if (host === 'on.soundcloud.com' && path) return 'https://on.soundcloud.com' + path;
+  } catch {}
+  return '';
+}
+function scKind(url) {
+  try {
+    const u = new URL(url);
+    if (u.hostname !== 'soundcloud.com') return 'Link';
+    const p = u.pathname.split('/').filter(Boolean);
+    if (p.length === 1) return 'Profil';
+    if (p[1] === 'sets' && p.length >= 3) return 'Playlista';
+    if (p.length === 2 && ['tracks', 'popular-tracks', 'albums', 'sets', 'likes', 'reposts'].includes(p[1])) return 'Profil';
+    return 'Utwór';
+  } catch { return 'Link'; }
+}
+function scApi() {
+  if (window.SC && window.SC.Widget) return Promise.resolve();
+  if (sc.api) return sc.api;
+  sc.api = new Promise((res, rej) => {
+    const s = document.createElement('script');
+    s.src = 'https://w.soundcloud.com/player/api.js';
+    s.onload = () => { if (window.SC && window.SC.Widget) res(); else { sc.api = null; rej(new Error('sc-api')); } };
+    s.onerror = () => { sc.api = null; rej(new Error('sc-api')); };
+    document.head.append(s);
+  });
+  return sc.api;
+}
+function scSrc(url, extra) {
+  const p = new URLSearchParams();
+  for (const [k, v] of Object.entries(Object.assign({}, SC_OPTS, extra))) p.set(k, String(v));
+  return 'https://w.soundcloud.com/player/?url=' + encodeURIComponent(url) + '&' + p;
+}
+function scBig(u) {
+  u = https(u);
+  return u ? u.replace(/-(large|t\d+x\d+|badge|small|tiny|mini|crop|original)\.(jpg|jpeg|png)/i, '-t500x500.$2') : '';
+}
+function scTrack(s, setUrl, n) {
+  const user = s.user || {};
+  const small = https(s.artwork_url) || https(user.avatar_url);
+  const t = {
+    key: 'sc:' + s.id, src: 'sc', id: String(s.id),
+    title: s.title || ('Utwór ' + (n + 1)),
+    artist: user.username || 'SoundCloud',
+    artistUrl: scUrl(user.permalink_url),
+    art: scBig(small), thumb: small,
+    dur: Math.round((Number(s.duration) || 0) / 1000),
+    url: scUrl(s.permalink_url), set: setUrl, n
+  };
+  if (!s.title) t.stub = true;
+  return t;
+}
+function scReady() {
+  if (sc.ready) return;
+  sc.ready = true;
+  try { sc.w.setVolume(Math.round(audio.volume * 100)); } catch {}
+  const p = sc.pending;
+  sc.pending = null;
+  if (p) p();
+}
+function scBind() {
+  const E = window.SC.Widget.Events, w = sc.w;
+  w.bind(E.READY, scReady);
+  w.bind(E.PLAY, scOnPlay);
+  w.bind(E.PAUSE, () => { if (isSC() && !S.loading) setPlaying(false); });
+  w.bind(E.FINISH, scOnFinish);
+  w.bind(E.PLAY_PROGRESS, d => {
+    if (!d || !isSC()) return;
+    sc.pos = d.currentPosition || 0;
+    if (d.relativePosition > 0.01) sc.dur = sc.pos / d.relativePosition;
+    paintTime();
+  });
+  w.bind(E.SEEK, d => { if (d && isSC()) { sc.pos = d.currentPosition || 0; paintTime(); } });
+  w.bind(E.ERROR, scOnError);
+}
+function scWatch(t, ms, fn) {
+  clearTimeout(sc.timer);
+  sc.timer = setTimeout(() => { if (S.cur === t && S.loading) (fn || scNeedTap)(); }, ms);
+}
+function scNeedTap() {
+  S.loading = false;
+  setPlaying(false);
+  $('#scHint').hidden = false;
+  openNow();
+  syncDock();
+}
+function scQuiet() {
+  clearTimeout(sc.timer);
+  sc.pending = null;
+  $('#scHint').hidden = true;
+  if (sc.w) { sc.hold = true; try { sc.w.pause(); } catch {} }
+}
+function scHold() {
+  sc.hold = true;
+  if (sc.w) { try { sc.w.pause(); } catch {} }
+}
+function scStart(t) {
+  sc.hold = false;
+  sc.fixed = false;
+  sc.pos = 0;
+  sc.dur = 0;
+  scGo(t, t.set || t.url, t.set ? (t.n || 0) : 0);
+}
+function scGo(t, target, n) {
+  sc.expect = t.id;
+  clearTimeout(sc.timer);
+  scApi().then(() => {
+    if (S.cur !== t) return;
+    if (!sc.w) {
+      const f = h('iframe', { id: 'scPlay', title: 'Odtwarzacz SoundCloud', allow: 'autoplay', scrolling: 'no', src: scSrc(target, { auto_play: true, start_track: n }) });
+      $('#scDock').append(f);
+      sc.set = target;
+      sc.ready = false;
+      sc.w = window.SC.Widget(f);
+      scBind();
+    } else if (!sc.ready) {
+      sc.pending = () => { if (S.cur === t) scGo(t, target, n); };
+    } else if (sc.set === target) {
+      sc.w.skip(n);
+      sc.w.play();
+    } else {
+      sc.ready = false;
+      sc.set = target;
+      sc.w.load(target, Object.assign({}, SC_OPTS, { auto_play: true, start_track: n, callback: scReady }));
+    }
+    syncDock();
+    if (IOS && !sc.unlocked) scNeedTap(); else scWatch(t, 6000);
+  }, () => {
+    if (S.cur !== t) return;
+    S.loading = false;
+    setPlaying(false);
+    toast('Nie udało się wczytać odtwarzacza SoundCloud. Sprawdź internet.');
+  });
+}
+function scLoaded(t) {
+  return !!(sc.w && sc.ready && (sc.set === t.set || sc.set === t.url));
+}
+function scToggle() {
+  const t = S.cur;
+  if (!scLoaded(t)) { start(t); return; }
+  if (S.playing) { try { sc.w.pause(); } catch {} S.loading = false; setPlaying(false); return; }
+  sc.hold = false;
+  S.playing = true;
+  S.loading = true;
+  paintState();
+  sc.w.play();
+  if (IOS && !sc.unlocked) scNeedTap(); else scWatch(t, 4000);
+}
+function scAdopt(s) {
+  const k = S.queue.findIndex(x => x.key === 'sc:' + s.id);
+  if (k >= 0) { S.idx = k; S.cur = S.queue[k]; }
+  else {
+    const t = scTrack(s, sc.set, 0);
+    S.cur = t;
+    sc.w.getCurrentSoundIndex(i => { if (Number.isInteger(i)) t.n = i; });
+  }
+  sc.pos = 0;
+  sc.dur = 0;
+  addRecent(S.cur);
+  saveSession();
+  paintTrack();
+  scEnrich(S.cur, s);
+}
+function scOnPlay() {
+  if (!isSC() || sc.hold) { try { sc.w.pause(); } catch {} return; }
+  clearTimeout(sc.timer);
+  sc.unlocked = true;
+  errStreak = 0;
+  $('#scHint').hidden = true;
+  S.loading = false;
+  setPlaying(true);
+  sc.w.getCurrentSound(s => {
+    if (!s || !s.id || !isSC()) return;
+    const t = S.cur;
+    if (String(s.id) === t.id) { sc.expect = null; scEnrich(t, s); return; }
+    if (sc.expect && !sc.fixed) {
+      sc.fixed = true;
+      sc.w.getSounds(list => {
+        if (S.cur !== t) return;
+        const k = (Array.isArray(list) ? list : []).findIndex(x => x && String(x.id) === t.id);
+        if (k >= 0) { t.n = k; sc.w.skip(k); sc.w.play(); }
+        else if (t.url && sc.set !== t.url) {
+          sc.ready = false;
+          sc.set = t.url;
+          sc.w.load(t.url, Object.assign({}, SC_OPTS, { auto_play: true, callback: scReady }));
+        } else { sc.expect = null; scAdopt(s); }
+      });
+      return;
+    }
+    sc.expect = null;
+    scAdopt(s);
+  });
+}
+function scOnFinish() {
+  if (!isSC()) return;
+  const c = S.cur;
+  if (!sc.snip && c.dur > 45 && sc.pos > 15000 && sc.pos < 34000) { sc.snip = true; toast('SoundCloud udostępnia ten utwór tylko jako krótki fragment.'); }
+  if (S.sleepAfter) { S.sleepAfter = false; scHold(); setPlaying(false); toast('Wyłącznik czasowy zatrzymał muzykę'); return; }
+  if (S.repeat === 'one') { start(c); return; }
+  const i = pickNext(true);
+  if (i < 0) { scHold(); setPlaying(false); return; }
+  const t = S.queue[i];
+  S.idx = i;
+  if (t.src === 'sc' && t.set && t.set === sc.set && c.set === sc.set && t.n === c.n + 1) {
+    S.cur = t;
+    sc.expect = t.id;
+    sc.fixed = false;
+    sc.pos = 0;
+    sc.dur = 0;
+    S.loading = true;
+    S.playing = true;
+    addRecent(t);
+    saveSession();
+    paintTrack();
+    paintState();
+    scWatch(t, 2500, () => start(t));
+  } else start(t);
+}
+function scOnError() {
+  if (!isSC()) return;
+  errStreak++;
+  S.loading = false;
+  const more = errStreak < 3 && S.queue.length > 1;
+  toast(more ? 'SoundCloud nie pozwala odtworzyć tego utworu. Gram następny.' : 'SoundCloud nie pozwala odtworzyć tego utworu.');
+  if (more) setTimeout(() => next(true, true), 900); else setPlaying(false);
+}
+function scEnrich(t, s) {
+  if (!s || !s.title || (!t.stub && t.url && t.dur)) return;
+  const f = scTrack(s, t.set, t.n);
+  t.title = f.title;
+  t.artist = f.artist;
+  t.artistUrl = f.artistUrl;
+  if (f.art) { t.art = f.art; t.thumb = f.thumb; }
+  if (f.dur) t.dur = f.dur;
+  if (f.url) t.url = f.url;
+  delete t.stub;
+  const c = clean(t);
+  const patch = arr => { for (let i = 0; i < arr.length; i++) if (arr[i] && arr[i].key === t.key) arr[i] = Object.assign({}, c, arr[i].set ? { set: arr[i].set, n: arr[i].n } : {}); };
+  patch(S.favs); patch(S.recent);
+  for (const l of S.lists) patch(l.tracks);
+  for (const e of S.sets) if (Array.isArray(e.tracks)) patch(e.tracks);
+  store.set('favs', S.favs); store.set('recent', S.recent); store.set('lists', S.lists); store.set('sets', S.sets);
+  for (const r of $$('.row[data-key]')) {
+    if (r.dataset.key !== t.key) continue;
+    const b = r.querySelector('.tx b'), sub = r.querySelector('.tx span');
+    if (b) b.textContent = t.title;
+    if (sub) sub.textContent = t.artist;
+  }
+  paintTrack();
+}
+function syncDock() {
+  const d = $('#scDock'), slot = $('#scSlot');
+  if (isSC() && !nowEl.hidden && slot) {
+    const r = slot.getBoundingClientRect();
+    d.style.left = r.left + 'px';
+    d.style.top = r.top + 'px';
+    d.style.width = r.width + 'px';
+    d.style.height = r.height + 'px';
+  } else {
+    d.style.left = '-10000px';
+    d.style.top = '0px';
+    d.style.width = '320px';
+    d.style.height = '320px';
+  }
+}
+
+let scoutW = null, scoutJob = null, scoutChain = Promise.resolve();
+function scResolve(url) {
+  const run = () => scResolveNow(url);
+  const p = scoutChain.then(run, run);
+  scoutChain = p.then(() => {}, () => {});
+  return p;
+}
+function scResolveNow(url) {
+  return scApi().then(() => new Promise((res, rej) => {
+    const job = { done: false, started: false };
+    const finish = (err, list) => {
+      if (job.done) return;
+      job.done = true;
+      clearTimeout(timer);
+      if (scoutJob === job) scoutJob = null;
+      if (err) rej(err); else res(list);
+    };
+    const timer = setTimeout(() => finish(new Error('sc-timeout')), 20000);
+    job.fail = () => finish(new Error('sc-error'));
+    job.collect = () => {
+      if (job.started || job.done) return;
+      job.started = true;
+      let tries = 0;
+      const poll = () => {
+        if (job.done) return;
+        scoutW.getSounds(list => {
+          if (job.done) return;
+          list = Array.isArray(list) ? list : [];
+          if ((!list.length || list.some(s => !s || !s.title)) && ++tries < 7) { setTimeout(poll, 700); return; }
+          finish(null, list.map((s, i) => (s && s.id) ? scTrack(s, url, i) : null).filter(Boolean));
+        });
+      };
+      poll();
+    };
+    scoutJob = job;
+    if (!scoutW) {
+      const f = h('iframe', { id: 'scScout', title: 'SoundCloud', tabindex: '-1', allow: 'autoplay', scrolling: 'no', src: scSrc(url, { auto_play: false }) });
+      $('#scPark').append(f);
+      scoutW = window.SC.Widget(f);
+      scoutW.bind(window.SC.Widget.Events.READY, () => { if (scoutJob) scoutJob.collect(); });
+      scoutW.bind(window.SC.Widget.Events.ERROR, () => { if (scoutJob) scoutJob.fail(); });
+    } else {
+      scoutW.load(url, Object.assign({}, SC_OPTS, { auto_play: false, callback: () => { if (scoutJob === job) job.collect(); } }));
+    }
+  }));
+}
+
+const scCard = x => card({ art: x.art, round: x.kind === 'Profil', glyph: x.kind === 'Profil' ? 'user' : 'note' }, x.title, x.kind + ' w SoundCloud', () => go('#sc/' + encodeURIComponent(x.url)));
+function scTitle(url, tracks, kind) {
+  if (kind === 'Utwór' && tracks[0]) return tracks[0].title;
+  if (kind === 'Profil' && tracks[0] && tracks.every(t => t.artist === tracks[0].artist)) return tracks[0].artist;
+  try {
+    const p = new URL(url).pathname.split('/').filter(Boolean);
+    return decodeURIComponent((kind === 'Profil' ? p[0] : p[p.length - 1]) || 'SoundCloud').replace(/[-_]+/g, ' ');
+  } catch { return 'SoundCloud'; }
+}
+function scProblem(url, retry) {
+  const short = /^https:\/\/on\.soundcloud\.com\//.test(url);
+  return h('div', { class: 'err' },
+    h('p', { text: short
+      ? 'Odtwarzacz SoundCloud nie rozpoznał skróconego linku. Otwórz go w Safari, skopiuj pełny adres (soundcloud.com/…) i wklej go tutaj.'
+      : 'SoundCloud nic nie zwrócił dla tego adresu. Sprawdź, czy profil albo playlista są publiczne i czy adres jest dobry.' }),
+    h('div', { class: 'acts' },
+      h('button', { class: 'ghost sm', text: 'Spróbuj ponownie', onclick: retry }),
+      h('a', { class: 'ghost sm', href: url, target: '_blank', rel: 'noopener', text: 'Otwórz ten adres w SoundCloud' })));
+}
+function viewSc(arg) {
+  const url = scUrl(arg);
+  if (!url) return notFound('To nie jest adres z SoundCloud.');
+  const kind = scKind(url);
+  const box = h('div');
+  setView(box);
+  const entry = () => S.sets.find(x => x.url === url);
+  const draw = tracks => {
+    const e = entry();
+    const title = (e && e.title) || scTitle(url, tracks, kind);
+    const label = h('span', { text: e ? 'Zapisano w bibliotece' : 'Zapisz w bibliotece' });
+    const saveBtn = h('button', { class: 'ghost sm', 'aria-pressed': String(!!e), onclick: () => {
+      if (entry()) S.sets = S.sets.filter(x => x.url !== url);
+      else S.sets.unshift({ url, title, kind, art: (tracks[0] && tracks[0].art) || '', tracks: tracks.map(clean).filter(Boolean) });
+      store.set('sets', S.sets);
+      saveBtn.setAttribute('aria-pressed', String(!!entry()));
+      label.textContent = entry() ? 'Zapisano w bibliotece' : 'Zapisz w bibliotece';
+    } }, label);
+    box.replaceChildren(
+      hero({ art: tracks[0] && tracks[0].art, round: kind === 'Profil', glyph: kind === 'Profil' ? 'user' : 'note' }, title, kind + ' w SoundCloud, ' + tracksWord(tracks.length), [
+        h('button', { class: 'act', onclick: () => playList(tracks, 0) }, icon('play'), 'Odtwórz'),
+        h('button', { class: 'ghost', onclick: () => playShuffled(tracks) }, icon('shuffle'), 'Losowo'),
+        saveBtn,
+        h('a', { class: 'ghost sm', href: url, target: '_blank', rel: 'noopener', text: 'Otwórz w SoundCloud' })]),
+      rows(tracks));
+  };
+  const had = () => { const e = entry(); return !!(e && Array.isArray(e.tracks) && e.tracks.length); };
+  if (had()) draw(entry().tracks);
+  else box.replaceChildren(h('p', { class: 'loading', text: 'Pobieram listę z SoundCloud…' }));
+  const load = () => {
+    if (!had()) box.replaceChildren(h('p', { class: 'loading', text: 'Pobieram listę z SoundCloud…' }));
+    scResolve(url).then(tracks => {
+      if (!box.isConnected) return;
+      if (!tracks.length) { if (!had()) box.replaceChildren(scProblem(url, load)); return; }
+      const e = entry();
+      if (e) {
+        e.tracks = tracks.map(clean).filter(Boolean);
+        e.kind = kind;
+        if (tracks[0] && tracks[0].art) e.art = tracks[0].art;
+        store.set('sets', S.sets);
+      }
+      draw(tracks);
+    }, () => {
+      if (!box.isConnected) return;
+      if (had()) toast('Nie udało się odświeżyć listy z SoundCloud');
+      else box.replaceChildren(scProblem(url, load));
+    });
+  };
+  load();
+}
+
 function paintSide() {
   $('#sideHead').hidden = !S.lists.length;
   $('#sideLists').replaceChildren(...S.lists.map(l => h('a', { class: 'pl', href: '#lista/' + l.id, text: l.name })));
@@ -1263,7 +1767,7 @@ function route() {
   const name = cut < 0 ? raw : raw.slice(0, cut);
   let arg = '';
   if (cut >= 0) { try { arg = decodeURIComponent(raw.slice(cut + 1)); } catch { arg = ''; } }
-  const tab = { start: 'start', szukaj: 'szukaj', gatunek: 'szukaj', radio: 'radio', biblioteka: 'biblioteka', lista: 'biblioteka' }[name] || (name === 'pl' || name === 'artysta' ? '' : 'start');
+  const tab = { start: 'start', szukaj: 'szukaj', gatunek: 'szukaj', radio: 'radio', biblioteka: 'biblioteka', lista: 'biblioteka' }[name] || (name === 'pl' || name === 'artysta' || name === 'sc' ? '' : 'start');
   for (const a of $$('[data-tab]')) {
     if (a.dataset.tab === tab) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
   }
@@ -1274,6 +1778,7 @@ function route() {
   else if (name === 'lista') viewUserList(arg);
   else if (name === 'pl') viewAuList(arg);
   else if (name === 'artysta') viewArtist(arg);
+  else if (name === 'sc') viewSc(arg);
   else viewStart();
 }
 function go(hash) {
@@ -1289,12 +1794,14 @@ function openNow() {
   nowEl.hidden = false;
   document.body.classList.add('now-open');
   if (!(history.state && history.state.now)) { try { history.pushState({ now: true }, ''); } catch {} }
+  syncDock();
   $('#nowClose').focus();
 }
 function hideNow() {
   if (nowEl.hidden) return false;
   nowEl.hidden = true;
   document.body.classList.remove('now-open');
+  syncDock();
   return true;
 }
 function closeNow() {
@@ -1305,6 +1812,8 @@ function closeNow() {
 
 window.addEventListener('hashchange', route);
 window.addEventListener('popstate', () => { if (!(history.state && history.state.now)) hideNow(); });
+window.addEventListener('resize', syncDock);
+nowEl.addEventListener('scroll', syncDock, { passive: true });
 
 for (const el of $$('[data-ic]')) el.prepend(icon(el.dataset.ic));
 
@@ -1327,14 +1836,14 @@ for (const id of ['bRepeat', 'nRepeat']) $('#' + id).addEventListener('click', (
 for (const id of ['bQueue', 'nowQueue']) $('#' + id).addEventListener('click', queueSheet);
 $('#nowLike').addEventListener('click', () => { if (S.cur) toggleFav(S.cur); });
 $('#nowAdd').addEventListener('click', () => { if (S.cur) pickList(S.cur); });
-$('#nowArtist').addEventListener('click', () => { if (S.cur && S.cur.artistId) go('#artysta/' + S.cur.artistId); });
+$('#nowArtist').addEventListener('click', () => { if (S.cur && artistHash(S.cur)) go(artistHash(S.cur)); });
 $('#nowMore').addEventListener('click', () => {
   const t = S.cur;
   if (!t) return;
   openSheet(t.title, menu([
     ['moon', 'Wyłącznik czasowy', sleepSheet, true],
     t.live ? null : ['plus', 'Dodaj do playlisty', () => pickList(t), true],
-    t.src === 'au' && t.artistId ? ['user', 'Pokaż wykonawcę', () => go('#artysta/' + t.artistId)] : null
+    artistHash(t) ? ['user', 'Pokaż wykonawcę', () => go(artistHash(t))] : null
   ], t.artist));
 });
 $('#scrim').addEventListener('click', closeSheet);
@@ -1349,13 +1858,14 @@ for (const r of seeks) {
   r.addEventListener('change', () => {
     seeking = false;
     const d = dur();
-    if (S.cur && !S.cur.live && d && audio.getAttribute('src')) audio.currentTime = r.value / 1000 * d;
+    if (S.cur && !S.cur.live && d) seekTo(r.value / 1000 * d);
     paintTime();
   });
 }
 $('#vol').addEventListener('input', e => {
   S.vol = e.target.value / 100;
   audio.volume = S.vol;
+  if (sc.w && sc.ready) { try { sc.w.setVolume(Math.round(S.vol * 100)); } catch {} }
   store.set('vol', S.vol);
 });
 
@@ -1386,7 +1896,7 @@ if ('mediaSession' in navigator) {
   on('stop', () => pause());
   on('previoustrack', prev);
   on('nexttrack', () => next(false));
-  on('seekto', d => { if (S.cur && !S.cur.live && d && typeof d.seekTime === 'number') audio.currentTime = d.seekTime; });
+  on('seekto', d => { if (d && typeof d.seekTime === 'number') seekTo(d.seekTime); });
 }
 
 audio.volume = Math.min(1, Math.max(0, Number(S.vol) || 0));
