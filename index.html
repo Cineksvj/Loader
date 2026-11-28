@@ -461,6 +461,7 @@ function clean(t) {
     o.n = Number.isInteger(t.n) && t.n >= 0 ? t.n : 0;
     o.artistUrl = scUrl(t.artistUrl);
     if (t.stub) o.stub = true;
+    if (t.snip) o.snip = true;
     if (!o.url && !o.set) return null;
   }
   return o;
@@ -633,7 +634,7 @@ let errStreak = 0, seeking = false, sheetRepaint = null, sessTimer = 0;
 const isSC = () => !!(S.cur && S.cur.src === 'sc');
 const posSec = () => isSC() ? sc.pos / 1000 : (audio.currentTime || 0);
 const dur = () => isSC()
-  ? (sc.dur || S.cur.dur * 1000) / 1000
+  ? ((S.cur.snip && S.cur.dur) ? S.cur.dur : (sc.dur || S.cur.dur * 1000) / 1000)
   : ((Number.isFinite(audio.duration) && audio.duration > 0) ? audio.duration : ((S.cur && S.cur.dur) || 0));
 const artistHash = t => t.src === 'au' && t.artistId ? '#artysta/' + t.artistId : t.src === 'sc' && t.artistUrl ? '#sc/' + encodeURIComponent(t.artistUrl) : '';
 const isFav = k => S.favs.some(t => t.key === k);
@@ -1103,7 +1104,7 @@ function trackRow(t, list, i, opt) {
     opt && opt.rank ? h('span', { class: 'rank', text: String(i + 1) }) : null,
     h('button', { class: 'row-main', onclick: () => playList(list, i) },
       artNode(t),
-      h('span', { class: 'tx' }, h('b', { text: t.title }), h('span', { text: t.artist }))),
+      h('span', { class: 'tx' }, h('b', { text: t.title }), h('span', { text: t.snip ? t.artist + ', fragment 30 s' : t.artist }))),
     t.dur ? h('span', { class: 'dur', text: fmt(t.dur) }) : null,
     likeBtn(t),
     t.live ? null : h('button', { class: 'ib', 'aria-label': 'Więcej opcji: ' + t.title, onclick: () => trackMenu(t, opt) }, icon('more')));
@@ -1358,7 +1359,7 @@ function viewArtist(id) {
 
 const SC_OPTS = { visual: true, show_teaser: false, hide_related: true, show_comments: false, show_reposts: false, buying: false, sharing: false, download: false, show_playcount: false, single_active: false, color: '#ff5a3c' };
 const IOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && /Mac/.test(navigator.platform || ''));
-const sc = { api: null, w: null, set: '', ready: false, pending: null, pos: 0, dur: 0, hold: false, expect: null, fixed: false, unlocked: false, timer: 0, snip: false };
+const sc = { api: null, w: null, set: '', ready: false, wantPlay: false, pending: null, pos: 0, dur: 0, hold: false, expect: null, fixed: false, unlocked: false, timer: 0, snip: false };
 
 function scUrl(s) {
   s = String(s || '').trim();
@@ -1423,6 +1424,7 @@ function scTrack(s, setUrl, n) {
     url: scUrl(s.permalink_url), set: setUrl, n
   };
   if (!s.title) t.stub = true;
+  if (s.policy === 'SNIP' || (Number(s.full_duration) > Number(s.duration) + 5000)) t.snip = true;
   return t;
 }
 function scReady() {
@@ -1431,7 +1433,8 @@ function scReady() {
   try { sc.w.setVolume(Math.round(audio.volume * 100)); } catch {}
   const p = sc.pending;
   sc.pending = null;
-  if (p) p();
+  if (p) { p(); return; }
+  if (sc.wantPlay && isSC() && !sc.hold) { sc.wantPlay = false; sc.w.play(); }
 }
 function scBind() {
   const E = window.SC.Widget.Events, w = sc.w;
@@ -1462,6 +1465,7 @@ function scNeedTap() {
 function scQuiet() {
   clearTimeout(sc.timer);
   sc.pending = null;
+  sc.wantPlay = false;
   $('#scHint').hidden = true;
   if (sc.w) { sc.hold = true; try { sc.w.pause(); } catch {} }
 }
@@ -1482,10 +1486,11 @@ function scGo(t, target, n) {
   scApi().then(() => {
     if (S.cur !== t) return;
     if (!sc.w) {
-      const f = h('iframe', { id: 'scPlay', title: 'Odtwarzacz SoundCloud', allow: 'autoplay', scrolling: 'no', src: scSrc(target, { auto_play: true, start_track: n }) });
+      const f = h('iframe', { id: 'scPlay', title: 'Odtwarzacz SoundCloud', allow: 'autoplay', scrolling: 'no', src: scSrc(target, { auto_play: false, start_track: n }) });
       $('#scDock').append(f);
       sc.set = target;
       sc.ready = false;
+      sc.wantPlay = true;
       sc.w = window.SC.Widget(f);
       scBind();
     } else if (!sc.ready) {
@@ -1496,7 +1501,8 @@ function scGo(t, target, n) {
     } else {
       sc.ready = false;
       sc.set = target;
-      sc.w.load(target, Object.assign({}, SC_OPTS, { auto_play: true, start_track: n, callback: scReady }));
+      sc.wantPlay = true;
+      sc.w.load(target, Object.assign({}, SC_OPTS, { auto_play: false, start_track: n, callback: scReady }));
     }
     syncDock();
     if (IOS && !sc.unlocked) scNeedTap(); else scWatch(t, 6000);
@@ -1557,7 +1563,8 @@ function scOnPlay() {
         else if (t.url && sc.set !== t.url) {
           sc.ready = false;
           sc.set = t.url;
-          sc.w.load(t.url, Object.assign({}, SC_OPTS, { auto_play: true, callback: scReady }));
+          sc.wantPlay = true;
+          sc.w.load(t.url, Object.assign({}, SC_OPTS, { auto_play: false, callback: scReady }));
         } else { sc.expect = null; scAdopt(s); }
       });
       return;
@@ -1569,7 +1576,7 @@ function scOnPlay() {
 function scOnFinish() {
   if (!isSC()) return;
   const c = S.cur;
-  if (!sc.snip && c.dur > 45 && sc.pos > 15000 && sc.pos < 34000) { sc.snip = true; toast('SoundCloud udostępnia ten utwór tylko jako krótki fragment.'); }
+  if (c.snip && !sc.snip) { sc.snip = true; toast('To był 30-sekundowy fragment. SoundCloud nie daje za darmo całości.'); }
   if (S.sleepAfter) { S.sleepAfter = false; scHold(); setPlaying(false); toast('Wyłącznik czasowy zatrzymał muzykę'); return; }
   if (S.repeat === 'one') { start(c); return; }
   const i = pickNext(true);
@@ -1608,6 +1615,7 @@ function scEnrich(t, s) {
   if (f.art) { t.art = f.art; t.thumb = f.thumb; }
   if (f.dur) t.dur = f.dur;
   if (f.url) t.url = f.url;
+  if (f.snip) t.snip = true;
   delete t.stub;
   const c = clean(t);
   const patch = arr => { for (let i = 0; i < arr.length; i++) if (arr[i] && arr[i].key === t.key) arr[i] = Object.assign({}, c, arr[i].set ? { set: arr[i].set, n: arr[i].n } : {}); };
@@ -1619,7 +1627,7 @@ function scEnrich(t, s) {
     if (r.dataset.key !== t.key) continue;
     const b = r.querySelector('.tx b'), sub = r.querySelector('.tx span');
     if (b) b.textContent = t.title;
-    if (sub) sub.textContent = t.artist;
+    if (sub) sub.textContent = t.snip ? t.artist + ', fragment 30 s' : t.artist;
   }
   paintTrack();
 }
@@ -1715,6 +1723,7 @@ function viewSc(arg) {
   const draw = tracks => {
     const e = entry();
     const title = (e && e.title) || scTitle(url, tracks, kind);
+    const snips = tracks.filter(t => t.snip).length;
     const label = h('span', { text: e ? 'Zapisano w bibliotece' : 'Zapisz w bibliotece' });
     const saveBtn = h('button', { class: 'ghost sm', 'aria-pressed': String(!!e), onclick: () => {
       if (entry()) S.sets = S.sets.filter(x => x.url !== url);
@@ -1723,13 +1732,14 @@ function viewSc(arg) {
       saveBtn.setAttribute('aria-pressed', String(!!entry()));
       label.textContent = entry() ? 'Zapisano w bibliotece' : 'Zapisz w bibliotece';
     } }, label);
-    box.replaceChildren(
+    box.replaceChildren(...[
       hero({ art: tracks[0] && tracks[0].art, round: kind === 'Profil', glyph: kind === 'Profil' ? 'user' : 'note' }, title, kind + ' w SoundCloud, ' + tracksWord(tracks.length), [
         h('button', { class: 'act', onclick: () => playList(tracks, 0) }, icon('play'), 'Odtwórz'),
         h('button', { class: 'ghost', onclick: () => playShuffled(tracks) }, icon('shuffle'), 'Losowo'),
         saveBtn,
         h('a', { class: 'ghost sm', href: url, target: '_blank', rel: 'noopener', text: 'Otwórz w SoundCloud' })]),
-      rows(tracks));
+      snips ? h('p', { class: 'note', text: (snips === tracks.length ? 'Wszystkie utwory z tej listy' : snips + ' z ' + tracks.length + ' utworów') + ' SoundCloud udostępnia za darmo tylko jako 30-sekundowe fragmenty. Całość daje dopiero płatny plan SoundCloud.' }) : null,
+      rows(tracks)].filter(Boolean));
   };
   const had = () => { const e = entry(); return !!(e && Array.isArray(e.tracks) && e.tracks.length); };
   if (had()) draw(entry().tracks);
