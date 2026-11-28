@@ -357,6 +357,7 @@ select{height:40px;max-width:240px;padding:0 14px;border-radius:999px;border:1px
 (() => {
 'use strict';
 
+const VERSION = '1.2';
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
 
@@ -1093,7 +1094,7 @@ function settingsSheet() {
       route();
       toast('Biblioteka wyczyszczona');
     }) }),
-    h('p', { class: 'note', text: 'Muzyka pochodzi z Audius i SoundCloud, a stacje z katalogu Radio Browser. Eter 1.1' })));
+    h('p', { class: 'note', text: 'Muzyka pochodzi z Audius i SoundCloud, a stacje z katalogu Radio Browser. Eter ' + VERSION })));
 }
 
 function likeBtn(t) {
@@ -1907,6 +1908,15 @@ if ('mediaSession' in navigator) {
   on('previoustrack', prev);
   on('nexttrack', () => next(false));
   on('seekto', d => { if (d && typeof d.seekTime === 'number') seekTo(d.seekTime); });
+}
+
+if (/^https?:$/.test(location.protocol)) {
+  fetch(location.pathname + '?check=' + Date.now(), { cache: 'no-store' }).then(r => r.ok ? r.text() : '').then(t => {
+    const m = /const VERSION = '([^']+)'/.exec(t);
+    if (!m || m[1] === VERSION || store.sget('upd.' + m[1])) return;
+    store.sset('upd.' + m[1], '1');
+    location.replace(location.pathname + '?v=' + encodeURIComponent(m[1]) + location.hash);
+  }).catch(() => {});
 }
 
 audio.volume = Math.min(1, Math.max(0, Number(S.vol) || 0));
